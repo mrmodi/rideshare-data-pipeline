@@ -69,9 +69,9 @@ def profile_missing_values(df):
     MISSING_PLACEHOLDERS = {"null", "none", "nan", "n/a", "na"}
 
     #basically create an empty table with no column but with index.
-    missing_flags = pd.DataFrame(index=df.index)  
+    missing_flags = pd.DataFrame(index=df.index)
     total_rows = len(df)
-    results = []   
+    results = []
 
     for column in df.columns:
         series = df[column]
@@ -100,7 +100,7 @@ def profile_missing_values(df):
 
 
         # 6. Missing percentage, rounded to two decimals
-        
+
         missing_count = int(is_missing.sum())
         missing_pct = round(missing_count / total_rows * 100, 2) if total_rows else 0.0
 
@@ -119,11 +119,11 @@ def profile_missing_values(df):
     rows_without_missing = total_rows - rows_with_missing
 
     profile = pd.DataFrame(results)
-    
+
     print("Profiling result for", total_rows, "rows\n")
     print(profile.to_string(index=False))
     print("\nRows containing potentially missing information:", rows_with_missing)
-    print("Rows without potentially missing information   :", rows_without_missing)   
+    print("Rows without potentially missing information   :", rows_without_missing)
 
     return profile
 
@@ -133,7 +133,7 @@ def profile_duplicates(df):
 
     # Total records
     total_rows = len(df)
-       
+
     # distinct customer IDs
     unique_customer_ids = int(df["customer_id"].nunique(dropna=True))
 
@@ -163,8 +163,8 @@ def profile_duplicates(df):
     #Counts distinct values in each remaining column for every repeated customer ID.
     variants_per_id = (
     repeated_id_rows_df
-    .groupby("customer_id")[other_cols]    
-    .nunique(dropna=False)               
+    .groupby("customer_id")[other_cols]
+    .nunique(dropna=False)
     )
 
     conflicting_ids = variants_per_id[
@@ -614,4 +614,3 @@ if __name__ == "__main__":
     duplicate_profile = profile_duplicates(df)
     text_profile = profile_text_formats(df)
     date_profile = profile_signup_dates(df)
-

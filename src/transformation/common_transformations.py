@@ -233,7 +233,7 @@ def add_issue(issues, condition, reason):
     additional_issue = condition & existing_issue
 
     result.loc[first_issue] = reason
-    
+
     result.loc[additional_issue] = (
         result.loc[additional_issue]
         + " | "
