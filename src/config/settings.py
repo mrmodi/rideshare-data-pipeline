@@ -20,6 +20,13 @@ DATA_DIR = PROJECT_ROOT / "data"
 SOURCE_DATA_DIR = DATA_DIR / "source"
 RAW_DATA_DIR = DATA_DIR / "raw"
 
+# Extracted raw dataset paths
+
+RAW_CUSTOMERS_FILE = RAW_DATA_DIR / "customers.csv"
+RAW_DRIVERS_FILE = RAW_DATA_DIR / "drivers.json"
+RAW_RIDES_FILE = RAW_DATA_DIR / "rides.json"
+RAW_PAYMENTS_FILE = RAW_DATA_DIR / "payments.json"
+
 
 # Project directories
 
