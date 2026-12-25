@@ -66,3 +66,21 @@ LOG_LEVEL = "INFO"
 LOG_FILE = LOGS_DIR / "pipeline.log"
 
 LOG_FORMAT = ("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+
+# Database configuration
+
+ENV_FILE = PROJECT_ROOT / ".env"
+
+DB_CONNECT_TIMEOUT = 10
+
+EXPECTED_DATABASE = "rideshare_analytics_db"
+
+WAREHOUSE_SCHEMA = "warehouse"
+
+# Warehouse loading configuration
+
+DATE_DIMENSION_START = "2024-01-01"
+
+DATE_DIMENSION_END = "2026-12-31"
+
+DB_BATCH_SIZE = 10_000
