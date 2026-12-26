@@ -1,0 +1,56 @@
+flowchart TD
+    A["Windows Task Scheduler<br/>Daily at 6:00 AM"] --> B["Scheduled Pipeline<br/>Dependency verification"]
+
+    B --> C["PostgreSQL connectivity"]
+    B --> D["Payment API management"]
+
+    C --> E["Centralized ETL Runner"]
+    D --> E
+
+    E --> F["Customers<br/>CSV · 50,000"]
+    E --> G["Drivers and Rides<br/>JSON · 510,000"]
+    E --> H["Payments<br/>REST API · 440,000"]
+
+    F --> I["Raw Data Layer<br/>1,000,000 records"]
+    G --> I
+    H --> I
+
+    I -.-> P["Data Profiling<br/>Quality investigation"]
+
+    I --> J["Pandas Transformations<br/>Cleaning and validation"]
+
+    J --> K["Exact Duplicates Removed<br/>10,000"]
+    J --> L["Quarantined Records<br/>10,830"]
+    J --> M["Accepted Records<br/>979,170"]
+
+    M --> N["PostgreSQL Loading<br/>Batch UPSERT and Transactions"]
+
+    N --> O["Dimension Tables<br/>60,106 records"]
+
+    O --> Q["Surrogate Key Resolution"]
+
+    Q --> R["Fact Tables<br/>920,170 records"]
+
+    R --> S["Warehouse Verification<br/>980,276 total records"]
+
+    S --> T["SQL Analytics and Reporting"]
+
+    E -.-> U["Execution Logs<br/>Failure Handling"]
+    N -.-> U
+    S -.-> U
+
+    classDef scheduler fill:#172554,color:#ffffff,stroke:#1e40af
+    classDef source fill:#dbeafe,color:#172554,stroke:#2563eb
+    classDef processing fill:#ede9fe,color:#4c1d95,stroke:#7c3aed
+    classDef success fill:#dcfce7,color:#14532d,stroke:#16a34a
+    classDef warning fill:#fef3c7,color:#78350f,stroke:#d97706
+    classDef reject fill:#fee2e2,color:#7f1d1d,stroke:#dc2626
+    classDef database fill:#ccfbf1,color:#134e4a,stroke:#0d9488
+
+    class A,B,E scheduler
+    class C,D,F,G,H,I source
+    class J,P,Q processing
+    class M,S,T success
+    class K,U warning
+    class L reject
+    class N,O,R database

@@ -183,9 +183,10 @@ cython_debug/
 # RIDE-SHARING DATA PIPELINE
 # ==================================================
 
-# Original source datasets
+# Source datasets
 /data/source/*
 !/data/source/.gitkeep
+!/data/source/payments_api.py
 
 # Extracted raw datasets
 /data/raw/*

@@ -1,0 +1,76 @@
+erDiagram
+    DIM_CUSTOMER ||--o{ FACT_RIDES : requests
+    DIM_DRIVER ||--o{ FACT_RIDES : serves
+    DIM_DATE ||--o{ FACT_RIDES : requested
+    DIM_RIDE_STATUS ||--o{ FACT_RIDES : classifies
+
+    DIM_CUSTOMER ||--o{ FACT_PAYMENTS : attempts
+    DIM_DATE ||--o{ FACT_PAYMENTS : paid
+    DIM_PAYMENT_DETAILS ||--o{ FACT_PAYMENTS : describes
+
+    DIM_CUSTOMER {
+        bigint customer_key PK
+        string customer_id UK
+        string name
+        string city
+        date signup_date
+        integer signup_year
+        integer signup_month
+    }
+
+    DIM_DRIVER {
+        bigint driver_key PK
+        string driver_id UK
+        string name
+        string city
+        string vehicle_type
+        date join_date
+        integer join_year
+        integer join_month
+    }
+
+    DIM_DATE {
+        integer date_key PK
+        date full_date UK
+    }
+
+    DIM_RIDE_STATUS {
+        smallint ride_status_key PK
+        string ride_status UK
+    }
+
+    DIM_PAYMENT_DETAILS {
+        smallint payment_details_key PK
+        string payment_method
+        string payment_status
+    }
+
+    FACT_RIDES {
+        string ride_id PK
+        integer date_key FK
+        bigint customer_key FK
+        bigint driver_key FK
+        smallint ride_status_key FK
+        timestamp requested_at
+        string cancelled_by
+        decimal fare_amount
+        decimal ride_distance_km
+        integer ride_duration_min
+        integer rating
+        integer ride_count
+    }
+
+    FACT_PAYMENTS {
+        string payment_id PK
+        string ride_id
+        integer date_key FK
+        bigint customer_key FK
+        smallint payment_details_key FK
+        timestamp paid_at
+        decimal payment_amount
+        integer payment_attempt_count
+        integer successful_payment_count
+        integer failed_payment_count
+        decimal successful_payment_amount
+        decimal failed_payment_amount
+    }

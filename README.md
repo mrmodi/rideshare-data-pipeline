@@ -1,147 +1,1580 @@
 # Ride-Sharing Data Engineering Pipeline
 
-A planned Python and PostgreSQL data pipeline that integrates ride-sharing source data, retains raw records, applies data quality rules, and delivers a dimensional warehouse for business analytics.
+An end-to-end batch ETL pipeline that processes one million simulated
+ride-sharing records from CSV, JSON and REST API sources, applies data quality
+rules using Python and Pandas, and loads a dimensional PostgreSQL data
+warehouse for business analytics.
 
-**Project status:** Design completed; implementation and verification pending. This repository is being developed as a hands-on portfolio project using simulated data. The architecture and metrics described below are design targets, not measured production results.
+The pipeline supports repeatable warehouse loading, automated scheduling,
+failure handling, transaction management and execution logging.
 
-## Business objectives
+**Author:** Manan Modi
 
-- Track daily and monthly completed-ride fare revenue.
-- Compare completed and cancelled ride counts.
-- Analyze average ride distance and duration by vehicle type.
-- Evaluate driver performance based on completed rides.
-- Monitor payment success and failure rates by payment method.
-- Compare completed-ride fare revenue by driver's city and vehicle type.
+![Python](https://img.shields.io/badge/Python-3.10.11-3776AB?logo=python&logoColor=white)
+![Pandas](https://img.shields.io/badge/Pandas-2.3.3-150458?logo=pandas&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7-4169E1?logo=postgresql&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-384%20Passed-success)
+![Records](https://img.shields.io/badge/Source%20Records-1%20Million-blue)
 
-Daily analytical reports are the requirement. The proposed pipeline runs every four hours to keep data fresh during the day; no real-time tracking or streaming infrastructure is required.
+---
 
-## Architecture
+## Table of Contents
 
-![Proposed ride-sharing pipeline architecture](docs/diagrams/pipeline_architecture.png)
+- [Project Overview](#project-overview)
+- [Business Objectives](#business-objectives)
+- [Key Results](#key-results)
+- [Pipeline Architecture](#pipeline-architecture)
+- [Technology Stack](#technology-stack)
+- [Data Sources](#data-sources)
+- [ETL Workflow](#etl-workflow)
+- [Data Quality and Validation](#data-quality-and-validation)
+- [Data Warehouse Design](#data-warehouse-design)
+- [Idempotent Loading](#idempotent-loading)
+- [Automation and Scheduling](#automation-and-scheduling)
+- [Logging and Failure Handling](#logging-and-failure-handling)
+- [Project Structure](#project-structure)
+- [Installation and Configuration](#installation-and-configuration)
+- [Running the Pipeline](#running-the-pipeline)
+- [Automated Testing](#automated-testing)
+- [Data Reconciliation](#data-reconciliation)
+- [Business Analytics](#business-analytics)
+- [Performance](#performance)
+- [Limitations and Future Improvements](#limitations-and-future-improvements)
+- [Author](#author)
 
-The design uses incremental batch processing with raw-first (ELT-style) ingestion. Raw records are loaded into PostgreSQL staging before transformation. SQL performs in-database transformations; Python and Pandas support extraction and transformations when needed. The combined architecture is therefore hybrid rather than exclusively SQL-based ELT.
+---
 
-| Database | Schema | Responsibility |
-| --- | --- | --- |
-| `rideshare_db` | `staging` | Preserve raw input and source metadata for replay and investigation |
-| `rideshare_db` | `core` | Store accepted, normalized customers, drivers, rides and payments |
-| `rideshare_db` | `audit` | Track run outcomes, rejected records and incremental watermarks |
-| `rideshare_analytics_db` | `warehouse` | Store fact and dimension tables for analytics |
+## Project Overview
 
-Python transfers accepted data between the databases. Warehouse dimensions are loaded before facts so that each fact can resolve its dimension keys. The two PostgreSQL databases do not have cross-database foreign keys.
+Ride-sharing platforms generate customer registrations, driver information,
+ride transactions and payment attempts across multiple systems.
 
-## Data sources
+These datasets can contain inconsistent formatting, duplicate records,
+missing information, invalid financial values and broken relationships.
 
-All sources are planned simulations; no customer or payment credentials are required.
+This project implements a reproducible ETL pipeline that addresses these
+problems and produces a structured analytical warehouse.
 
-| Dataset | Format | Extraction approach | Business identifier |
-| --- | --- | --- | --- |
-| Customers | CSV | Pandas chunked CSV reader | `customer_id` |
-| Drivers | JSON | Python JSON parser | `driver_id` |
-| Rides | JSON | JSON parser; bounded reads if needed | `ride_id` |
-| Payments | REST API | Python requests; pagination and retry handling as supported by the simulated API | `payment_id` |
+The implementation covers the complete workflow from source extraction
+through scheduled warehouse loading and verification.
 
-Source contracts will be finalized during implementation. Each changeable source must expose a reliable update timestamp (or equivalent change cursor) and stable record identifiers. For snapshot files, incremental filtering may still require reading the snapshot; that is different from reading only changed files. The API endpoint and schema are not implemented yet.
+### Engineering capabilities
 
-## Incremental loading and data quality
+- Multi-source data extraction
+- Chunked CSV processing
+- Streaming JSON processing
+- Paginated REST API extraction
+- Retry handling with exponential backoff
+- Reusable data profiling
+- Data cleaning and standardization
+- Business rule validation
+- Duplicate detection and removal
+- Record quarantine and warning classification
+- Dimensional data modelling
+- Surrogate key resolution
+- Batch database loading
+- Conditional PostgreSQL UPSERT operations
+- Transaction management
+- Automated testing
+- Execution logging and failure handling
+- Windows Task Scheduler automation
+- Source-to-target reconciliation
 
-1. Perform an initial full load as the baseline.
-2. On later runs, identify new or modified records since the previous confirmed watermark.
-3. Use manageable chunks if needed to limit memory usage. Choose the chunk size based on the workload rather than assuming a universal optimum.
-4. Retain raw input; profile, clean and validate it. Route rejected records to audit with reasons.
-5. Load accepted records into normalized core tables. Transfer data to the analytics database, resolve surrogate keys, and use idempotent UPSERT logic.
-6. Record source-to-target reconciliation and advance persistent watermarks only after the required writes and durable rejection accounting succeed. If a run fails, retry from the last reliable position; a committed target load must be replay-safe.
+The project uses simulated data and runs in a local development environment.
 
-A timestamp-plus-identifier cursor is proposed for deterministic ordering when multiple records share an update timestamp. This relies on reliable source change tracking. Late changes and source deletions require an explicit handling policy; they are not assumed to be captured by a simple timestamp filter.
+---
 
-Planned quality rules include required identifiers, duplicate handling, standardized status values, non-negative monetary amounts and distances, valid timestamps, and referential integrity across customers, drivers, rides and payments. Exact rule domains, rejection handling and test fixtures will be defined in the implementation phase.
+## Business Objectives
 
-## Analytical data model
+The warehouse supports analytical questions such as:
 
-![Proposed dimensional model](docs/diagrams/dimensional_model.png)
+1. How much fare value is generated by completed rides?
+2. How many rides are completed or cancelled?
+3. Which vehicle types generate the highest ride volume?
+4. What is the average ride distance and duration?
+5. Which payment methods have the highest failure rates?
+6. How much money is successfully collected?
+7. How does ride demand change across dates and hours?
+8. Which drivers complete the highest number of rides?
+9. How many completed rides have no payment attempt?
+10. How frequently do data quality problems occur?
 
-The warehouse uses a fact constellation with two fact tables and five dimensions. Date and customer are shared dimensions.
+The separate ride and payment fact tables allow operational ride activity
+and payment outcomes to be analyzed independently.
 
-| Fact table | Grain | Measures |
-| --- | --- | --- |
-| `fact_rides` | One row per individual ride, including cancelled rides | Fare amount, distance in km, duration in minutes, ride count |
-| `fact_payments` | One row per individual payment attempt | Payment amount, attempt count, successful and failed counts and amounts |
+---
 
-| Dimension | Key | Purpose |
-| --- | --- | --- |
-| `dim_date` | `date_key` | Calendar grouping |
-| `dim_customer` | `customer_key` | Customer attributes |
-| `dim_driver` | `driver_key` | Driver city, vehicle type and identity |
-| `dim_ride_status` | `ride_status_key` | Ride-status filtering |
-| `dim_payment_details` | `payment_details_key` | Payment method and status combinations |
+## Key Results
 
-The fact-to-dimension links are one-to-many from dimension to fact. Rides and payment attempts are not directly joined as fact tables for aggregate reports; joining at mismatched grains could double-count revenue. A source `ride_id` is retained in payment facts for traceability. Current-state customer and driver dimensions (SCD Type 1) are proposed for the initial build; historical attribute versioning is out of scope until explicitly required.
+The following results were measured during local execution and verification.
 
-See [editable architecture and model](docs/diagrams/rideshare_pipeline.drawio) for both diagram pages.
+| Metric | Result |
+|---|---:|
+| Raw source records | 1,000,000 |
+| Exact duplicates removed | 10,000 |
+| Records after deduplication | 990,000 |
+| Accepted source records | 979,170 |
+| Quarantined records | 10,830 |
+| Accepted records with warnings | 124,508 |
+| Dimension tables | 5 |
+| Fact tables | 2 |
+| Total warehouse records | 980,276 |
+| Automated tests passed | 384 |
+| Additional subtests passed | 5 |
+| Pipeline execution steps | 8 |
+| Scheduled execution checks passed | 20/20 |
+| Warehouse differences after replay | 0 |
+| Observed scheduled execution time | 17 min 48 sec |
 
-### Business metric definitions
+Warning records are included in the accepted record count.
 
-| Metric | Definition |
-| --- | --- |
-| Ride revenue | Sum of fare amounts for completed rides, based on ride date |
-| Completed/cancelled rides | Count of rides in the respective status |
-| Average ride distance or duration | Average across completed rides with valid measures |
-| Driver performance | Completed ride count, fare revenue and average duration grouped by driver |
-| Payment success/failure rate | Count of matching payment attempts divided by all payment attempts, multiplied by 100; avoid division by zero |
-| Successful collections | Sum of amounts for successful payment attempts, using payment date for time analysis |
+The warehouse contains additional calendar and lookup dimension records
+generated during the loading process.
 
-Ride fare revenue and collected payment amounts are different metrics. Driver city means the driver's stored city, not necessarily the pickup or drop-off city.
+---
 
-## Technology stack
+## Pipeline Architecture
 
-- Python, Pandas and requests for extraction and transformation.
-- PostgreSQL and SQL for staging, normalized storage, dimensional modelling and analytics.
-- pytest for automated tests.
-- Git and GitHub for version control.
-- diagrams.net for architecture documentation.
+```mermaid
+flowchart TD
+    A["Windows Task Scheduler<br/>Daily at 6:00 AM"] --> B["Scheduled Pipeline<br/>Dependency verification"]
 
-## Proposed repository structure
+    B --> C["PostgreSQL connectivity"]
+    B --> D["Payment API management"]
+
+    C --> E["Centralized ETL Runner"]
+    D --> E
+
+    E --> F["Customers<br/>CSV · 50,000"]
+    E --> G["Drivers and Rides<br/>JSON · 510,000"]
+    E --> H["Payments<br/>REST API · 440,000"]
+
+    F --> I["Raw Data Layer<br/>1,000,000 records"]
+    G --> I
+    H --> I
+
+    I -.-> P["Data Profiling<br/>Quality investigation"]
+
+    I --> J["Pandas Transformations<br/>Cleaning and validation"]
+
+    J --> K["Exact Duplicates Removed<br/>10,000"]
+    J --> L["Quarantined Records<br/>10,830"]
+    J --> M["Accepted Records<br/>979,170"]
+
+    M --> N["PostgreSQL Loading<br/>Batch UPSERT and Transactions"]
+
+    N --> O["Dimension Tables<br/>60,106 records"]
+
+    O --> Q["Surrogate Key Resolution"]
+
+    Q --> R["Fact Tables<br/>920,170 records"]
+
+    R --> S["Warehouse Verification<br/>980,276 total records"]
+
+    S --> T["SQL Analytics and Reporting"]
+
+    E -.-> U["Execution Logs<br/>Failure Handling"]
+    N -.-> U
+    S -.-> U
+
+    classDef scheduler fill:#172554,color:#ffffff,stroke:#1e40af
+    classDef source fill:#dbeafe,color:#172554,stroke:#2563eb
+    classDef processing fill:#ede9fe,color:#4c1d95,stroke:#7c3aed
+    classDef success fill:#dcfce7,color:#14532d,stroke:#16a34a
+    classDef warning fill:#fef3c7,color:#78350f,stroke:#d97706
+    classDef reject fill:#fee2e2,color:#7f1d1d,stroke:#dc2626
+    classDef database fill:#ccfbf1,color:#134e4a,stroke:#0d9488
+
+    class A,B,E scheduler
+    class C,D,F,G,H,I source
+    class J,P,Q processing
+    class M,S,T success
+    class K,U warning
+    class L reject
+    class N,O,R database
+```
+
+### Architecture decisions
+
+| Decision | Reason |
+|---|---|
+| Batch ETL | Suitable for daily analytical reporting |
+| Raw file retention | Allows reprocessing and investigation |
+| Pandas transformations | Supports reusable column-level cleaning and validation |
+| PostgreSQL | Provides relational constraints, transactions and analytical SQL |
+| Dimensional modelling | Simplifies aggregation and business reporting |
+| Separate fact tables | Preserves ride and payment attempt granularity |
+| Conditional UPSERT | Avoids unnecessary updates during repeated execution |
+| Windows Task Scheduler | Provides local daily automation |
+| Centralized pipeline runner | Coordinates dependencies and execution order |
+
+The current implementation refreshes complete source snapshots and applies
+conditional changes to the warehouse.
+
+Data profiling is available as a separate investigation workflow.
+The scheduled pipeline performs transformations through the loading modules.
+
+---
+### Architecture documentation
+
+| Document | Description |
+|---|---|
+| [Pipeline Architecture](docs/diagrams/pipeline_architecture.mmd) | Current ETL architecture |
+| [Dimensional Model](docs/diagrams/dimensional_model.mmd) | Current warehouse relationships |
+| [Original Design](docs/original_design/) | Initial architecture and design decisions |
+
+The original design documents preserve the project's initial planning.
+The embedded diagrams and Mermaid source files describe the implemented
+pipeline.
+
+## Technology Stack
+
+| Technology | Version | Purpose |
+|---|---|---|
+| Python | 3.10.11 | Pipeline development and orchestration |
+| Pandas | 2.3.3 | Data profiling and transformation |
+| NumPy | 2.2.6 | Numeric and database value conversion |
+| PostgreSQL | 18.7 | Analytical data warehouse |
+| psycopg2-binary | 2.9.13 | PostgreSQL connectivity |
+| Requests | 2.34.2 | REST API extraction |
+| ijson | 3.6.0 | Streaming JSON parsing |
+| python-dotenv | 1.2.4 | Environment configuration |
+| pytest | 9.2.0 | Automated testing |
+| PowerShell | Windows | Execution and verification |
+| Windows Task Scheduler | Windows | Pipeline scheduling |
+| Git and GitHub | — | Version control |
+
+---
+
+## Data Sources
+
+The project processes four simulated datasets from three source formats.
+
+| Dataset | Source format | Raw records | Business identifier |
+|---|---|---:|---|
+| Customers | CSV | 50,000 | customer_id |
+| Drivers | JSON | 10,000 | driver_id |
+| Rides | JSON | 500,000 | ride_id |
+| Payments | REST API | 440,000 | payment_id |
+| **Total** | | **1,000,000** | |
+
+### Customers
+
+Customer registration and location information.
+
+| Column | Description |
+|---|---|
+| customer_id | Customer identifier |
+| name | Customer name |
+| city | Registered city |
+| signup_date | Registration date |
+
+### Drivers
+
+Driver registration and vehicle information.
+
+| Column | Description |
+|---|---|
+| driver_id | Driver identifier |
+| name | Driver name |
+| city | Registered city |
+| vehicle_type | Vehicle category |
+| join_date | Driver registration date |
+
+### Rides
+
+Individual ride requests and operational measurements.
+
+| Column | Description |
+|---|---|
+| ride_id | Ride identifier |
+| customer_id | Customer reference |
+| driver_id | Driver reference |
+| requested_at | Ride request timestamp |
+| status | Ride outcome |
+| cancelled_by | Cancellation actor |
+| fare | Ride fare |
+| distance_km | Travel distance |
+| duration_min | Ride duration |
+| rating | Ride rating |
+
+### Payments
+
+Individual payment attempts associated with rides.
+
+| Column | Description |
+|---|---|
+| payment_id | Payment identifier |
+| ride_id | Ride reference |
+| amount | Payment amount |
+| method | Payment method |
+| status | Payment outcome |
+| paid_at | Payment timestamp |
+
+### Payment API
+
+The simulated payment service exposes a paginated HTTP endpoint.
+
+```http
+GET http://localhost:8000/payments?page=1&limit=1000
+```
+
+| Configuration | Value |
+|---|---:|
+| Page size | 1,000 |
+| Observed data pages | 440 |
+| Request timeout | 30 seconds |
+| Maximum additional retries | 3 |
+| Initial retry delay | 1 second |
+| Backoff multiplier | 2 |
+| Maximum retry delay | 30 seconds |
+
+---
+
+## ETL Workflow
+
+### 1. Extraction
+
+The extraction layer retrieves data from the original sources and writes
+raw datasets to the local raw data directory.
+
+| Extractor | Responsibility |
+|---|---|
+| `csv_extractor.py` | Extract customer CSV records in chunks |
+| `json_extractor.py` | Extract driver and ride JSON records in batches |
+| `api_extractor.py` | Retrieve paginated payment records |
+
+Extraction configuration includes:
+
+- CSV chunk size of 10,000 records
+- JSON batch size of 10,000 records
+- API page size of 1,000 records
+- Retry handling for transient failures
+- Temporary file handling
+- Extraction record counts and execution logs
+
+Raw outputs:
+
+```text
+data/raw/
+├── customers.csv
+├── drivers.json
+├── rides.json
+└── payments.json
+```
+
+### 2. Data profiling
+
+Before implementing transformation rules, each dataset was investigated
+to identify existing data quality problems.
+
+Profiling includes:
+
+- Dataset dimensions and memory consumption
+- Column names and data types
+- Null and empty values
+- Whitespace and placeholder values
+- Exact duplicate records
+- Conflicting business identifiers
+- Identifier patterns
+- Inconsistent text formatting
+- Date parsing and future dates
+- Numeric conversion failures
+- Outlier investigation
+- Referential integrity
+- Cross-dataset financial reconciliation
+
+Profiling operates independently of the scheduled execution workflow.
+
+### 3. Transformation
+
+Reusable functions standardize source values and apply dataset-specific
+business rules.
+
+The transformation layer performs:
+
+- Missing value standardization
+- Text cleaning
+- Whitespace removal
+- Category mapping
+- Date and timestamp conversion
+- Numeric conversion
+- Decimal currency handling
+- Duplicate removal
+- Identifier validation
+- Derived date attributes
+- Warning classification
+- Rejection reason assignment
+- Accepted and quarantined record separation
+
+The original raw datasets remain unchanged during transformation.
+
+### 4. Loading
+
+Accepted records are loaded into PostgreSQL using batched operations.
+
+The loading process:
+
+1. Loads calendar dates.
+2. Loads customers.
+3. Loads drivers.
+4. Loads ride statuses and payment details.
+5. Retrieves dimension key mappings.
+6. Resolves fact table dimension keys.
+7. Loads ride and payment facts.
+8. Verifies record counts and integrity before committing the relevant transaction.
+
+---
+
+## Data Quality and Validation
+
+### Profiling findings
+
+Selected issues identified during raw data investigation are shown below.
+
+| Data quality issue | Records |
+|---|---:|
+| Duplicate customer records | 1,000 |
+| Duplicate ride records | 5,000 |
+| Duplicate payment records | 4,000 |
+| Missing customer cities | 353 |
+| Missing driver cities | 83 |
+| Missing driver vehicle types | 79 |
+| Missing payment amounts | 2,212 |
+| Negative payment amounts | 1,204 |
+| Customer city surrounding whitespace | 363 |
+| Customer city capitalization differences | 762 |
+
+These findings were measured before deduplication where applicable.
+Different quality issues can occur in the same record.
+
+### Cross-dataset profiling
+
+The following relationships were investigated after temporary
+deduplication.
+
+| Relationship issue | Records |
+|---|---:|
+| Rides referencing missing customers | 2,518 |
+| Rides referencing missing drivers | 0 |
+| Payments referencing missing rides | 0 |
+| Completed rides without payment attempts | 16,387 |
+| Cancelled rides with payment attempts | 2,000 |
+| Rides before customer registration | 63,421 |
+| Rides before driver registration | 63,434 |
+| Payments before ride requests | 0 |
+
+### Cleaning examples
+
+| Original value | Standardized value |
+|---|---|
+| `"  Pune  "` | `Pune` |
+| `"DELHI"` | `Delhi` |
+| `"rahul    shah"` | `rahul shah` after whitespace cleaning |
+| `"suv"` | `SUV` |
+| `"upi"` | `UPI` |
+| `"  cash  "` | `Cash` |
+| Missing customer city | `Unknown` |
+| Missing vehicle type | `Unknown` |
+| `"250.50"` | Decimal currency value |
+| Invalid date | Missing datetime value |
+
+### Validation strategy
+
+The pipeline separates data quality issues into three outcomes.
+
+| Classification | Description | Action |
+|---|---|---|
+| Accepted | Record satisfies required validation rules | Load into warehouse |
+| Accepted with warning | Record contains a recoverable issue | Retain with warning information |
+| Quarantined | Record violates a critical validation rule | Exclude from warehouse loading |
+
+Exact duplicate rows are removed separately before final classification.
+
+### Example business rules
+
+| Rule | Action |
+|---|---|
+| Missing customer identifier | Quarantine |
+| Invalid driver identifier | Quarantine |
+| Missing customer city | Replace with Unknown and warn |
+| Missing driver vehicle type | Replace with Unknown and warn |
+| Invalid ride timestamp | Quarantine |
+| Invalid ride reference | Quarantine |
+| Negative ride distance | Quarantine |
+| Invalid ride rating | Quarantine |
+| Non-positive completed ride fare | Quarantine |
+| Missing payment amount | Quarantine |
+| Non-positive payment amount | Quarantine |
+| Unsupported payment method | Quarantine |
+| Ride duration above 120 and up to 240 minutes | Long-duration warning |
+| Ride duration above 240 minutes | Extreme-duration warning |
+
+Cancelled rides can legitimately contain missing operational measurements.
+
+A failed payment is a valid business event and can remain in the warehouse
+when it satisfies the required data quality rules.
+
+### Transformation results
+
+| Dataset | Raw | Duplicates | Accepted | Quarantined | Accepted with warnings |
+|---|---:|---:|---:|---:|---:|
+| Customers | 50,000 | 1,000 | 49,000 | 0 | 345 |
+| Drivers | 10,000 | 0 | 10,000 | 0 | 162 |
+| Rides | 500,000 | 5,000 | 491,084 | 3,916 | 122,025 |
+| Payments | 440,000 | 4,000 | 429,086 | 6,914 | 1,976 |
+| **Total** | **1,000,000** | **10,000** | **979,170** | **10,830** | **124,508** |
+
+The transformation functions return accepted and quarantined datasets.
+Persistent quarantine storage is a future enhancement.
+
+---
+
+## Data Warehouse Design
+
+The project implements a dimensional warehouse with two fact tables
+and five dimensions.
+
+The fact tables share customer and date dimensions, forming a fact
+constellation schema.
+
+| Configuration | Value |
+|---|---|
+| Database | `rideshare_analytics_db` |
+| Schema | `warehouse` |
+| Dimension tables | 5 |
+| Fact tables | 2 |
+| Currency | INR |
+
+### Dimensional model
+
+```mermaid
+erDiagram
+    DIM_CUSTOMER ||--o{ FACT_RIDES : requests
+    DIM_DRIVER ||--o{ FACT_RIDES : serves
+    DIM_DATE ||--o{ FACT_RIDES : requested
+    DIM_RIDE_STATUS ||--o{ FACT_RIDES : classifies
+
+    DIM_CUSTOMER ||--o{ FACT_PAYMENTS : attempts
+    DIM_DATE ||--o{ FACT_PAYMENTS : paid
+    DIM_PAYMENT_DETAILS ||--o{ FACT_PAYMENTS : describes
+
+    DIM_CUSTOMER {
+        bigint customer_key PK
+        string customer_id UK
+        string name
+        string city
+        date signup_date
+        integer signup_year
+        integer signup_month
+    }
+
+    DIM_DRIVER {
+        bigint driver_key PK
+        string driver_id UK
+        string name
+        string city
+        string vehicle_type
+        date join_date
+        integer join_year
+        integer join_month
+    }
+
+    DIM_DATE {
+        integer date_key PK
+        date full_date UK
+    }
+
+    DIM_RIDE_STATUS {
+        smallint ride_status_key PK
+        string ride_status UK
+    }
+
+    DIM_PAYMENT_DETAILS {
+        smallint payment_details_key PK
+        string payment_method
+        string payment_status
+    }
+
+    FACT_RIDES {
+        string ride_id PK
+        integer date_key FK
+        bigint customer_key FK
+        bigint driver_key FK
+        smallint ride_status_key FK
+        timestamp requested_at
+        string cancelled_by
+        decimal fare_amount
+        decimal ride_distance_km
+        integer ride_duration_min
+        integer rating
+        integer ride_count
+    }
+
+    FACT_PAYMENTS {
+        string payment_id PK
+        string ride_id
+        integer date_key FK
+        bigint customer_key FK
+        smallint payment_details_key FK
+        timestamp paid_at
+        decimal payment_amount
+        integer payment_attempt_count
+        integer successful_payment_count
+        integer failed_payment_count
+        decimal successful_payment_amount
+        decimal failed_payment_amount
+    }
+```
+
+The diagram presents logical attributes and relationships.
+Calendar attributes are abbreviated for readability.
+
+The SQL schema definitions are the authoritative reference for physical
+column names, data types and constraints.
+
+### Dimension tables
+
+| Table | Description | Records |
+|---|---|---:|
+| dim_customer | Customer attributes | 49,000 |
+| dim_driver | Driver and vehicle attributes | 10,000 |
+| dim_date | Calendar attributes | 1,096 |
+| dim_ride_status | Completed and cancelled statuses | 2 |
+| dim_payment_details | Payment method and status combinations | 8 |
+| **Total** | | **60,106** |
+
+The date dimension covers January 1, 2024 through December 31, 2026,
+including the 2024 leap day.
+
+### Fact tables
+
+| Table | Grain | Records |
+|---|---|---:|
+| fact_rides | One accepted ride | 491,084 |
+| fact_payments | One accepted payment attempt | 429,086 |
+| **Total** | | **920,170** |
+
+### Fact measures
+
+#### fact_rides
+
+- Ride count
+- Fare amount
+- Ride distance
+- Ride duration
+- Rating
+
+#### fact_payments
+
+- Payment amount
+- Payment attempt count
+- Successful payment count
+- Failed payment count
+- Successful payment amount
+- Failed payment amount
+
+### Key management
+
+Business identifiers are retained for source traceability.
+
+Customer, driver and lookup dimensions use generated surrogate keys.
+The date dimension uses an integer key in YYYYMMDD format.
+
+Payment attempts retain the ride identifier for reconciliation.
+The implementation validates ride references during transformation.
+
+When reporting across both fact tables, payment attempts should be
+aggregated to the required grain before joining to rides to avoid
+duplicating ride measures.
+
+---
+
+## Idempotent Loading
+
+The pipeline supports repeated execution against unchanged source data.
+
+PostgreSQL conflict handling uses business identifiers to determine
+whether incoming records already exist.
+
+| Scenario | Database action |
+|---|---|
+| New business identifier | Insert |
+| Existing identifier with changed attributes | Update |
+| Existing identifier with identical attributes | Skip |
+
+Conditional updates use `IS DISTINCT FROM` to compare incoming values
+with existing database values, including nullable attributes.
+
+### Example UPSERT pattern
+
+```sql
+INSERT INTO warehouse.dim_ride_status (
+    ride_status
+)
+VALUES
+    ('Completed'),
+    ('Cancelled')
+ON CONFLICT (ride_status)
+DO NOTHING;
+```
+
+For mutable records, the loaders apply conditional `DO UPDATE`
+statements.
+
+### Replay verification
+
+The complete pipeline was executed against an already populated warehouse.
+
+| Table | Before | After | Row differences |
+|---|---:|---:|---:|
+| dim_customer | 49,000 | 49,000 | 0 |
+| dim_driver | 10,000 | 10,000 | 0 |
+| dim_date | 1,096 | 1,096 | 0 |
+| dim_ride_status | 2 | 2 | 0 |
+| dim_payment_details | 8 | 8 | 0 |
+| fact_rides | 491,084 | 491,084 | 0 |
+| fact_payments | 429,086 | 429,086 | 0 |
+| **Total** | **980,276** | **980,276** | **0** |
+
+Verification included business key uniqueness, record counts, financial
+totals and bidirectional row comparisons.
+
+The replay produced zero warehouse row differences.
+
+### Transaction management
+
+Database loading uses explicit transaction boundaries.
+
+- Successful loads are committed after verification.
+- Failed transactions are rolled back.
+- Ride and payment fact loading share a transaction.
+- Previously committed independent loading stages remain committed
+  if a later stage fails.
+- Re-execution uses conditional UPSERT operations to safely replay
+  unchanged records.
+
+---
+
+## Automation and Scheduling
+
+The pipeline is orchestrated through two Python entry points.
+
+| Module | Responsibility |
+|---|---|
+| `src.pipeline_runner` | Executes and monitors the eight ETL steps |
+| `src.scheduled_pipeline` | Verifies dependencies and manages scheduled execution |
+
+### Execution order
+
+| Step | Operation |
+|---:|---|
+| 1 | Extract customer CSV |
+| 2 | Extract driver and ride JSON |
+| 3 | Extract payments from REST API |
+| 4 | Load date dimension |
+| 5 | Transform and load customer dimension |
+| 6 | Transform and load driver dimension |
+| 7 | Prepare and load lookup dimensions |
+| 8 | Transform, validate and load ride and payment facts |
+
+### Windows Task Scheduler configuration
+
+| Setting | Value |
+|---|---|
+| Task name | RideSharing Daily ETL |
+| Frequency | Daily |
+| Scheduled time | 6:00 AM IST |
+| Multiple instances | Ignore new instance |
+| Retry count | 1 |
+| Retry interval | 10 minutes |
+| Execution time limit | 2 hours |
+| Start when available | Enabled |
+| Wake to run | Enabled |
+| User logon | Interactive |
+| AC power required | Yes |
+
+The scheduled wrapper verifies PostgreSQL connectivity and checks the
+local payment API.
+
+If the API is unavailable, the wrapper starts the service, waits for
+readiness and runs the centralized pipeline. It shuts down the API
+process it started after execution.
+
+### Scheduled execution verification
+
+An on-demand execution through Windows Task Scheduler completed
+successfully on December 26, 2026.
+
+| Metric | Result |
+|---|---|
+| Start time | 12:31:28 PM IST |
+| Completion time | 12:49:17 PM IST |
+| Scheduler duration | 1,067.99 seconds |
+| Windows task result | 0 |
+| Pipeline exit code | 0 |
+| Completed ETL steps | 8/8 |
+| Final verification | 20/20 |
+| Raw files refreshed | 4/4 |
+| Raw file hash matches | 4/4 |
+| Temporary raw files remaining | 0 |
+
+The daily trigger is configured for 6:00 AM.
+The recorded verification represents an on-demand Task Scheduler run.
+
+---
+
+## Logging and Failure Handling
+
+The pipeline records execution details across extraction, transformation,
+loading and orchestration.
+
+### Log files
+
+| File | Purpose |
+|---|---|
+| `pipeline.log` | Shared module execution logs |
+| `etl_run_*.log` | Individual ETL execution logs |
+| `scheduler_*.log` | Individual scheduler execution logs |
+| `payment_api.log` | Local API request activity |
+
+### Failure handling
+
+The centralized runner checks for:
+
+- Invalid Python syntax before execution
+- Non-zero subprocess exit codes
+- Missing expected output files
+- Empty output files
+- Stale extraction outputs
+- Failed verification checks
+- Missing loader success indicators
+- Explicit execution errors
+
+When a pipeline step fails, the runner stops subsequent dependent steps
+and records the unsuccessful execution.
+
+The runner distinguishes failed payment transactions from technical
+pipeline failures.
+
+### Example execution summary
+
+```text
+SUMMARY | PASSED | Completed=8 | Unsuccessful=0 | Skipped=0 | Exit=0
+```
+
+### Recovery approach
+
+1. Identify the failed step from the execution log.
+2. Investigate the underlying error.
+3. Correct the dependency, configuration or implementation issue.
+4. Re-execute the pipeline.
+5. Verify database counts, business keys and financial totals.
+
+---
+
+## Project Structure
+
+The following directory tree highlights the main implementation files.
 
 ```text
 rideshare-data-pipeline/
-├── README.md
+│
+├── data/
+│   ├── source/
+│   │   ├── customers.csv
+│   │   ├── drivers.json
+│   │   ├── rides.json
+│   │   ├── payments.json
+│   │   └── payments_api.py
+│   └── raw/
+│       ├── customers.csv
+│       ├── drivers.json
+│       ├── rides.json
+│       └── payments.json
+│
 ├── docs/
 │   └── diagrams/
-│       ├── rideshare_pipeline.drawio
-│       ├── pipeline_architecture.png
-│       └── dimensional_model.png
-├── data/
-│   └── raw/                 # future simulated inputs (large files ignored)
+│
+├── logs/
+│
+├── scripts/
+│   └── register_pipeline_task.ps1
+│
+├── sql/
+│   └── warehouse/
+│       ├── 01_create_dimensions.sql
+│       ├── 02_create_facts.sql
+│       └── 03_verify_dimensions.sql
+│
 ├── src/
-│   ├── extraction/         # planned
-│   ├── transformation/     # planned
-│   └── loading/            # planned
-├── sql/                    # planned schemas and analytics
-└── tests/                  # planned automated tests
+│   ├── config/
+│   │   ├── settings.py
+│   │   └── environment.py
+│   │
+│   ├── database/
+│   │   └── connection.py
+│   │
+│   ├── extraction/
+│   │   ├── csv_extractor.py
+│   │   ├── json_extractor.py
+│   │   └── api_extractor.py
+│   │
+│   ├── profiling/
+│   │   ├── common_profiling.py
+│   │   ├── customer_profiling.py
+│   │   ├── driver_profiling.py
+│   │   ├── ride_profiling.py
+│   │   ├── payment_profiling.py
+│   │   └── relationship_profiling.py
+│   │
+│   ├── transformation/
+│   │   ├── common_transformations.py
+│   │   ├── customer_transformer.py
+│   │   ├── driver_transformer.py
+│   │   ├── ride_transformer.py
+│   │   ├── payment_transformer.py
+│   │   └── transformation_verification.py
+│   │
+│   ├── loading/
+│   │   ├── common_loading.py
+│   │   ├── date_loader.py
+│   │   ├── dimension_loader.py
+│   │   └── fact_loader.py
+│   │
+│   ├── utils/
+│   │   ├── logger.py
+│   │   └── retry.py
+│   │
+│   ├── pipeline_runner.py
+│   └── scheduled_pipeline.py
+│
+├── tests/
+│   ├── test_common_transformations.py
+│   ├── test_customer_transformer.py
+│   ├── test_driver_transformer.py
+│   ├── test_ride_transformer.py
+│   ├── test_payment_transformer.py
+│   └── test_pipeline_runner.py
+│
+├── .env.example
+├── .gitignore
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
+```
+Source datasets, extracted raw files, database credentials and
+execution logs are excluded from version control.
+
+The simulated payment API implementation is included in the
+repository under `data/source/payments_api.py`.
+---
+
+## Installation and Configuration
+
+### Prerequisites
+
+- Python 3.10
+- PostgreSQL 18
+- Git
+- Windows PowerShell for the scheduling workflow
+- Access to the four simulated source datasets
+
+Run the following commands from the repository root.
+
+### 1. Clone the repository
+
+```powershell
+git clone https://github.com/mrmodi/rideshare-data-pipeline.git
+
+Set-Location .\rideshare-data-pipeline
 ```
 
-Only the design files are provided at this stage. Runtime instructions, dependency files, environment configuration and sample data will be added once the corresponding implementation is available. Database credentials must be kept outside version control.
 
-## Delivery roadmap
+### 2. Create a virtual environment
 
-| Milestone | Planned work | Status |
-| --- | --- | --- |
-| Project design | Requirements, data flow, fact grains, dimension relationships and architecture diagrams | Complete |
-| Reliable ingestion | Extract an API or large CSV; implement error handling, logging and retries | Pending |
-| Transformation | Write five transformations covering cleaning, data types and derived columns; add unit tests | Pending |
-| Warehouse loading | Load the star/constellation schema; implement UPSERT and verify replay without duplicates | Pending |
+```powershell
+python -m venv .venv
+```
 
-## Planned verification
+Activate the virtual environment.
 
-- Compare extracted, accepted and rejected record counts.
-- Test malformed input, duplicates, missing identifiers and invalid business values.
-- Confirm each accepted ride and payment attempt has one fact row at its declared grain.
-- Verify dimension key resolution and compare reporting totals with accepted source data.
-- Run the same incremental input twice and confirm replay does not duplicate target records.
-- Verify a failed load does not advance the extraction watermark prematurely.
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
 
-No test pass counts, throughput measurements or data volumes are claimed until implementation has been executed and verified.
+### 3. Install dependencies
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+For development and automated testing:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+```
+
+Verify installed dependencies.
+
+```powershell
+python -m pip check
+```
+
+### 4. Configure environment variables
+
+Create a local environment file.
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Configure the database connection.
+
+```dotenv
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=rideshare_analytics_db
+DB_USER=postgres
+DB_PASSWORD=replace_with_your_local_password
+```
+
+Keep the `.env` file outside version control.
+
+### 5. Create the PostgreSQL database
+
+Connect to PostgreSQL using pgAdmin or psql.
+
+Execute the following statement outside a transaction.
+
+```sql
+CREATE DATABASE rideshare_analytics_db;
+```
+
+Connect to the newly created database and create the warehouse schema.
+
+```sql
+CREATE SCHEMA IF NOT EXISTS warehouse;
+```
+
+Run the schema creation scripts in the following order.
+
+```text
+sql/warehouse/01_create_dimensions.sql
+sql/warehouse/02_create_facts.sql
+```
+
+Alternatively, use psql from PowerShell.
+
+```powershell
+psql -U postgres -d rideshare_analytics_db `
+    -v ON_ERROR_STOP=1 `
+    -f .\sql\warehouse\01_create_dimensions.sql
+
+psql -U postgres -d rideshare_analytics_db `
+    -v ON_ERROR_STOP=1 `
+    -f .\sql\warehouse\02_create_facts.sql
+```
+
+### 6. Prepare source datasets
+
+Place the following simulated datasets inside `data/source/`.
+
+| File | Expected records |
+|---|---:|
+| customers.csv | 50,000 |
+| drivers.json | 10,000 |
+| rides.json | 500,000 |
+| payments.json | 440,000 |
+
+The repository includes a simulated payment API implemented using
+Python's built-in HTTP server.
+
+The API reads `payments.json` from the same directory and exposes
+paginated payment records.
+
+To start the API manually, execute:
+
+```powershell
+python .\data\source\payments_api.py
+```
+
+The service exposes the following endpoint:
+
+```http
+GET http://localhost:8000/payments?page=1&limit=1000
+```
+
+| Parameter | Description | Default | Maximum |
+|---|---|---:|---:|
+| page | Requested page number | 1 | — |
+| limit | Records per page | 500 | 1,000 |
+
+The scheduled pipeline manages API startup and shutdown automatically.
+
+The API is intended for local development and simulated data testing.
+
+The full source datasets are excluded from version control because
+of their size. Reproducing the published results requires the same
+source datasets.
+
+### 7. Verify database connectivity
+
+```powershell
+python -c "from src.database.connection import check_database_connection; print(check_database_connection())"
+```
+
+Expected result:
+
+```text
+True
+```
+
+---
+
+## Running the Pipeline
+
+### Check the execution plan
+
+```powershell
+python -m src.pipeline_runner --check
+```
+
+This checks module syntax and displays the execution plan without
+performing ETL operations.
+
+### Check scheduled execution dependencies
+
+```powershell
+python -m src.scheduled_pipeline --check
+```
+
+This verifies PostgreSQL and payment API availability.
+
+The wrapper may temporarily start and stop the local payment API
+during dependency verification.
+
+### Run the complete pipeline
+
+The recommended command uses automatic payment API management.
+
+```powershell
+python -m src.scheduled_pipeline --run
+```
+
+Check the exit code.
+
+```powershell
+$LASTEXITCODE
+```
+
+Expected result:
+
+```text
+0
+```
+
+### Run the centralized runner directly
+
+Ensure the payment API is already available before running this command.
+
+```powershell
+python -m src.pipeline_runner --run
+```
+
+### Run individual extraction modules
+
+```powershell
+python -m src.extraction.csv_extractor
+
+python -m src.extraction.json_extractor
+
+python -m src.extraction.api_extractor
+```
+
+### Run individual loading modules
+
+```powershell
+python -m src.loading.date_loader
+
+python -m src.loading.dimension_loader customer
+
+python -m src.loading.dimension_loader driver
+
+python -m src.loading.dimension_loader lookups
+
+python -m src.loading.fact_loader
+```
+
+### Register the scheduled task
+
+Review the PowerShell registration script and its settings before
+executing it.
+
+```powershell
+.\scripts\register_pipeline_task.ps1
+```
+
+### Inspect the scheduled task
+
+```powershell
+Get-ScheduledTask -TaskName "RideSharing Daily ETL"
+```
+
+```powershell
+Get-ScheduledTaskInfo -TaskName "RideSharing Daily ETL"
+```
+
+### Start an on-demand scheduled execution
+
+```powershell
+Start-ScheduledTask -TaskName "RideSharing Daily ETL"
+```
+
+### Monitor execution logs
+
+```powershell
+Get-Content .\logs\pipeline.log -Tail 30 -Wait
+```
+
+---
+
+## Automated Testing
+
+The project uses pytest to validate reusable transformations,
+dataset-specific business rules and centralized runner behavior.
+
+### Test results
+
+| Test module | Passed |
+|---|---:|
+| Common transformations | 94 |
+| Customer transformations | 39 |
+| Driver transformations | 59 |
+| Ride transformations | 84 |
+| Payment transformations | 97 |
+| Pipeline runner | 11 |
+| **Total** | **384** |
+
+Five additional runner subtests passed.
+
+### Test scenarios
+
+- Missing value handling
+- Duplicate removal
+- Invalid identifiers
+- Numeric conversions
+- Currency precision
+- Invalid dates and timestamps
+- Category standardization
+- Referential integrity
+- Ride duration boundaries
+- Payment reconciliation
+- Multiple rejection reasons
+- Warning classification
+- Original DataFrame preservation
+- Repeatable transformations
+- Pipeline failure detection
+- Stale and empty output detection
+- Simulated recovery
+- False success detection
+
+### Execute all automated tests
+
+```powershell
+python -m pytest .\tests -q
+```
+
+Observed result:
+
+```text
+384 passed, 5 subtests passed
+```
+
+### Additional integration verification
+
+| Verification | Passed |
+|---|---:|
+| Reusable profiling module | 30/30 |
+| Reusable transformation module | 41/41 |
+| Combined transformation verification | 98/98 |
+| Database environment configuration | 7/7 |
+| PostgreSQL connection | 7/7 |
+| Date dimension loading | 11/11 |
+| Reusable database loading | 30/30 |
+| Customer dimension loading | 11/11 |
+| Driver dimension loading | 11/11 |
+| Lookup dimension loading | 16/16 |
+| Dimension lookup retrieval | 30/30 |
+| Fact UPSERT query generation | 20/20 |
+| Fact loading verification | 43/43 |
+| Scheduled pipeline execution | 20/20 |
+
+These integration and reconciliation checks were executed separately
+from the automated pytest suite.
+
+---
+
+## Data Reconciliation
+
+### Source record accounting
+
+| Classification | Records |
+|---|---:|
+| Accepted | 979,170 |
+| Quarantined | 10,830 |
+| Exact duplicates removed | 10,000 |
+| **Total accounted for** | **1,000,000** |
+
+All source records were accounted for.
+
+### Warehouse reconciliation
+
+| Classification | Records |
+|---|---:|
+| Accepted source records | 979,170 |
+| Generated calendar records | 1,096 |
+| Ride status lookup records | 2 |
+| Payment detail lookup records | 8 |
+| **Total warehouse records** | **980,276** |
+
+### Ride reconciliation
+
+| Metric | Result |
+|---|---:|
+| Accepted rides | 491,084 |
+| Completed rides | 446,697 |
+| Cancelled rides | 44,387 |
+| Distinct ride identifiers | 491,084 |
+| Customers represented in rides | 48,996 |
+| Drivers represented in rides | 10,000 |
+| Total recorded fare value | ₹123,687,764.97 |
+
+### Payment reconciliation
+
+| Metric | Result |
+|---|---:|
+| Accepted payment attempts | 429,086 |
+| Successful payment attempts | 416,207 |
+| Failed payment attempts | 12,879 |
+| Total attempted payment amount | ₹118,499,187.56 |
+| Successful payment amount | ₹114,943,459.81 |
+| Failed payment amount | ₹3,555,727.75 |
+
+Successful and failed payment amounts reconcile to the total attempted
+payment amount.
+
+Failed payment amounts represent unsuccessful attempts and are excluded
+from successful collections.
+
+---
+
+## Business Analytics
+
+The warehouse supports analytical SQL queries against validated data.
+
+### 1. Ride volume and fare value by status
+
+```sql
+SELECT
+    s.ride_status,
+    SUM(r.ride_count) AS total_rides,
+    SUM(r.fare_amount) AS total_fare_amount
+FROM warehouse.fact_rides AS r
+JOIN warehouse.dim_ride_status AS s
+    ON r.ride_status_key = s.ride_status_key
+GROUP BY s.ride_status
+ORDER BY total_rides DESC;
+```
+
+### 2. Monthly completed ride fare value
+
+```sql
+SELECT
+    DATE_TRUNC('month', d.full_date)::date AS ride_month,
+    SUM(r.ride_count) AS completed_rides,
+    SUM(r.fare_amount) AS total_fare_amount,
+    ROUND(AVG(r.fare_amount)::numeric, 2) AS average_fare
+FROM warehouse.fact_rides AS r
+JOIN warehouse.dim_date AS d
+    ON r.date_key = d.date_key
+JOIN warehouse.dim_ride_status AS s
+    ON r.ride_status_key = s.ride_status_key
+WHERE s.ride_status = 'Completed'
+GROUP BY DATE_TRUNC('month', d.full_date)
+ORDER BY ride_month;
+```
+
+### 3. Payment success rate by payment method
+
+```sql
+SELECT
+    d.payment_method,
+    SUM(p.payment_attempt_count) AS total_attempts,
+    SUM(p.successful_payment_count) AS successful_attempts,
+    SUM(p.failed_payment_count) AS failed_attempts,
+    ROUND(
+        100.0 * SUM(p.successful_payment_count)
+        / NULLIF(SUM(p.payment_attempt_count), 0),
+        2
+    ) AS success_rate_pct
+FROM warehouse.fact_payments AS p
+JOIN warehouse.dim_payment_details AS d
+    ON p.payment_details_key = d.payment_details_key
+GROUP BY d.payment_method
+ORDER BY success_rate_pct DESC;
+```
+
+### 4. Monthly successful payment collections
+
+```sql
+SELECT
+    DATE_TRUNC('month', d.full_date)::date AS payment_month,
+    SUM(p.successful_payment_count) AS successful_payments,
+    SUM(p.successful_payment_amount) AS total_collections
+FROM warehouse.fact_payments AS p
+JOIN warehouse.dim_date AS d
+    ON p.date_key = d.date_key
+GROUP BY DATE_TRUNC('month', d.full_date)
+ORDER BY payment_month;
+```
+
+### 5. Vehicle performance
+
+```sql
+SELECT
+    d.vehicle_type,
+    SUM(r.ride_count) AS completed_rides,
+    ROUND(
+        AVG(r.ride_distance_km)::numeric,
+        2
+    ) AS average_distance_km,
+    ROUND(
+        AVG(r.ride_duration_min)::numeric,
+        2
+    ) AS average_duration_min,
+    SUM(r.fare_amount) AS total_fare_amount
+FROM warehouse.fact_rides AS r
+JOIN warehouse.dim_driver AS d
+    ON r.driver_key = d.driver_key
+JOIN warehouse.dim_ride_status AS s
+    ON r.ride_status_key = s.ride_status_key
+WHERE s.ride_status = 'Completed'
+GROUP BY d.vehicle_type
+ORDER BY completed_rides DESC;
+```
+
+### 6. Completed rides without an accepted payment attempt
+
+```sql
+SELECT
+    COUNT(*) AS rides_without_accepted_payment
+FROM warehouse.fact_rides AS r
+JOIN warehouse.dim_ride_status AS s
+    ON r.ride_status_key = s.ride_status_key
+WHERE s.ride_status = 'Completed'
+AND NOT EXISTS (
+    SELECT 1
+    FROM warehouse.fact_payments AS p
+    WHERE p.ride_id = r.ride_id
+);
+```
+
+### Metric interpretation
+
+- Ride fare value measures recorded ride charges.
+- Successful collections measure successful payment amounts.
+- Payment failure rates use payment attempts as the denominator.
+- Driver city represents the driver's registered city.
+- Ride duration averages include accepted warning records unless filtered.
+- Missing accepted payments can include payment attempts excluded during validation.
+
+---
+
+## Performance
+
+The following measurements were collected during a complete local
+pipeline replay against an existing warehouse.
+
+| Pipeline stage | Execution time |
+|---|---:|
+| Customers CSV extraction | 0.39 sec |
+| Drivers and rides JSON extraction | 3.25 sec |
+| Payments API extraction | 918.66 sec |
+| Date dimension | 0.36 sec |
+| Customer dimension | 4.29 sec |
+| Driver dimension | 1.78 sec |
+| Lookup dimensions | 35.99 sec |
+| Ride and payment facts | 92.06 sec |
+| **Complete pipeline** | **1,056.78 sec** |
+
+A separate execution through Windows Task Scheduler completed in
+1,067.99 seconds, including scheduler dependency management.
+
+### Performance observations
+
+- Payment API extraction accounted for approximately 87% of the measured
+  direct pipeline runtime.
+- Database loading uses batches of up to 10,000 records.
+- Conditional UPSERT operations skip unchanged warehouse records.
+- Streaming JSON extraction reduces the need to load complete JSON
+  sources into memory during extraction.
+- Lookup and fact loading currently repeat some transformation work.
+
+### Optimization opportunities
+
+- Investigate payment API request latency.
+- Evaluate reusable HTTP connections.
+- Reduce repeated transformations between loading stages.
+- Benchmark alternative PostgreSQL bulk-loading strategies.
+- Introduce incremental extraction when reliable change tracking is available.
+
+Performance measurements reflect the local development environment
+and simulated API behavior.
+
+---
+
+## Limitations and Future Improvements
+
+### Current limitations
+
+- Source extraction refreshes complete snapshots.
+- Persistent incremental watermarks are not implemented.
+- Historical dimension changes are not retained.
+- Quarantined records are separated during transformation without
+  dedicated persistent quarantine storage.
+- The local payment API and simulated source files require separate setup.
+- The date dimension has a configured calendar range.
+- Scheduling depends on the local Windows environment and user session.
+- Source-side deletions require a separate reconciliation strategy.
+
+### Planned improvements
+
+| Enhancement | Objective |
+|---|---|
+| Incremental loading | Process new and modified source records |
+| Change Data Capture | Capture source-level changes |
+| Slowly Changing Dimensions | Maintain historical dimension attributes |
+| Persistent quarantine storage | Support rejected record investigation and recovery |
+| Pipeline audit tables | Retain execution and reconciliation history |
+| Docker | Provide a reproducible runtime environment |
+| Docker Compose | Coordinate application and database services |
+| Workflow orchestration | Manage dependencies and retries centrally |
+| CI/CD | Automate testing and deployment |
+| Monitoring and alerting | Improve operational visibility |
+| Analytical dashboards | Deliver business-facing reporting |
+
+These enhancements are planned separately from the verified implementation.
+
+---
 
 ## Author
 
-Manan Modi — Data Engineering portfolio project.
+**Manan Modi**
+
+Data Engineering Portfolio Project
+
+This project demonstrates the implementation of a complete local
+batch ETL workflow using Python, Pandas, PostgreSQL and SQL, with
+an emphasis on data quality, repeatable loading, automation and
+verification.

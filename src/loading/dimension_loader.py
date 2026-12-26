@@ -1014,9 +1014,9 @@ def main():
     )
 
     parser.add_argument(
-    "dimension",
-    choices=list(DIMENSION_CONFIG.keys()) + ["lookups"],
-    help="Dimension to load"
+        "dimension",
+        choices=list(DIMENSION_CONFIG.keys()) + ["lookups"],
+        help="Dimension to load"
     )
 
     args = parser.parse_args()
@@ -1025,9 +1025,9 @@ def main():
 
         result = load_lookup_dimensions()
 
-    display_lookup_results(result)
+        display_lookup_results(result)
 
-    return
+        return
 
     result = load_dimension(args.dimension)
 
