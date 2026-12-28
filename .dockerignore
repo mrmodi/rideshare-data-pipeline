@@ -1,0 +1,52 @@
+# 1. Virtual environment
+.venv/
+
+# 2. Environment configuration
+**/.env
+**/.env.*
+
+# 3. Git
+.git/
+.gitignore
+.gitattributes
+
+# 4. IDE configuration
+.vscode/
+.idea/
+
+# 5. Python cache (all depths)
+**/__pycache__/
+
+# 6. Compiled Python files (recursive)
+**/*.pyc
+**/*.pyo
+
+# 7. Testing
+tests/
+.pytest_cache/
+
+# 8. Development dependencies
+requirements-dev.txt
+
+# 9. Source datasets (exclude contents)
+data/source/*
+
+# 10. API script exception (re-include)
+!data/source/payments_api.py
+
+# 11. Raw datasets
+data/raw/
+
+# 12. Logs
+logs/
+**/*.log
+
+# 13. Documentation
+docs/
+README.md
+
+# 14. Practice files
+docker-practice/
+
+# 15. Compressed files (recursive)
+**/*.zip
