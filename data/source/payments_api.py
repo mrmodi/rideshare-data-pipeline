@@ -3,6 +3,8 @@ import json, os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
+API_HOST = os.getenv("PAYMENTS_API_HOST", "localhost")
+
 DATA = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "payments.json")))
 
 class Handler(BaseHTTPRequestHandler):
@@ -23,4 +25,4 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-HTTPServer(("localhost", 8000), Handler).serve_forever()
+HTTPServer((API_HOST, 8000), Handler).serve_forever()

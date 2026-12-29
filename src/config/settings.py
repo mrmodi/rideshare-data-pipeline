@@ -1,5 +1,5 @@
 """Central configuration for the ride-sharing data pipeline."""
-
+import os
 from pathlib import Path
 
 # Project configuration
@@ -47,7 +47,7 @@ JSON_BATCH_SIZE = 10_000
 
 # Payment API configuration
 
-PAYMENTS_API_URL = "http://localhost:8000/payments"
+PAYMENTS_API_URL = os.getenv("PAYMENTS_API_URL", "http://localhost:8000/payments")
 
 API_PAGE_SIZE = 1_000   #Maximum records requested per page
 API_TIMEOUT = 30        #Connection and read timeout in seconds when passed to requests

@@ -8,11 +8,14 @@ warehouse for business analytics.
 The pipeline supports repeatable warehouse loading, automated scheduling,
 failure handling, transaction management and execution logging.
 
+[Run with Docker Compose](#docker-compose-quick-start) · [Windows setup](#installation-and-configuration) · [Key results](#key-results)
+
 **Author:** Manan Modi
 
 ![Python](https://img.shields.io/badge/Python-3.10.11-3776AB?logo=python&logoColor=white)
 ![Pandas](https://img.shields.io/badge/Pandas-2.3.3-150458?logo=pandas&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18.7-4169E1?logo=postgresql&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%7C%2018-4169E1?logo=postgresql&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Tests](https://img.shields.io/badge/Tests-384%20Passed-success)
 ![Records](https://img.shields.io/badge/Source%20Records-1%20Million-blue)
 
@@ -33,6 +36,7 @@ failure handling, transaction management and execution logging.
 - [Automation and Scheduling](#automation-and-scheduling)
 - [Logging and Failure Handling](#logging-and-failure-handling)
 - [Project Structure](#project-structure)
+- [Docker Compose quick start](#docker-compose-quick-start)
 - [Installation and Configuration](#installation-and-configuration)
 - [Running the Pipeline](#running-the-pipeline)
 - [Automated Testing](#automated-testing)
@@ -135,6 +139,8 @@ generated during the loading process.
 
 ## Pipeline Architecture
 
+The diagram shows the Windows scheduled workflow. The [Docker Compose workflow](#docker-compose-quick-start) runs the same batch with a dedicated payments API service.
+
 ```mermaid
 flowchart TD
     A["Windows Task Scheduler<br/>Daily at 6:00 AM"] --> B["Scheduled Pipeline<br/>Dependency verification"]
@@ -234,7 +240,9 @@ pipeline.
 | Python | 3.10.11 | Pipeline development and orchestration |
 | Pandas | 2.3.3 | Data profiling and transformation |
 | NumPy | 2.2.6 | Numeric and database value conversion |
-| PostgreSQL | 18.7 | Analytical data warehouse |
+| PostgreSQL | 17.12 (Docker), 18.7 (Windows) | Analytical data warehouse |
+| Docker Engine / Compose | 29.10.2 / 5.8.1 | Run four services on a shared bridge network |
+| pgAdmin 4 | 9 | Inspect the warehouse from a browser |
 | psycopg2-binary | 2.9.13 | PostgreSQL connectivity |
 | Requests | 2.34.2 | REST API extraction |
 | ijson | 3.6.0 | Streaming JSON parsing |
@@ -313,7 +321,7 @@ Individual payment attempts associated with rides.
 
 ### Payment API
 
-The simulated payment service exposes a paginated HTTP endpoint.
+The simulated payment service exposes a paginated HTTP endpoint. The Windows URL is shown below. In Compose the pipeline uses the internal host `payments_api`.
 
 ```http
 GET http://localhost:8000/payments?page=1&limit=1000
@@ -903,6 +911,7 @@ rideshare-data-pipeline/
 │
 ├── sql/
 │   └── warehouse/
+│       ├── 00_create_schema.sql
 │       ├── 01_create_dimensions.sql
 │       ├── 02_create_facts.sql
 │       └── 03_verify_dimensions.sql
@@ -957,6 +966,9 @@ rideshare-data-pipeline/
 │   ├── test_payment_transformer.py
 │   └── test_pipeline_runner.py
 │
+├── .dockerignore
+├── Dockerfile
+├── compose.yaml
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
@@ -968,9 +980,138 @@ execution logs are excluded from version control.
 
 The simulated payment API implementation is included in the
 repository under `data/source/payments_api.py`.
+
+---
+
+## Docker Compose quick start
+
+Use this workflow to run one ETL batch with PostgreSQL, pgAdmin and the
+payments API. The [Windows setup](#installation-and-configuration) remains
+available for local development and scheduled runs.
+
+### Prepare the inputs
+
+From the repository root, start Docker Desktop with Linux containers.
+The commands below use PowerShell. The images supply Python and PostgreSQL.
+
+1. Place `customers.csv`, `drivers.json`, `rides.json` and `payments.json` in
+   `data/source/`. Keep the tracked `payments_api.py` beside them. The four
+   datasets are excluded from Git. A fresh clone requires these files.
+2. Create a local configuration only if it does not already exist.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+3. Edit `.env` using the following settings. Keep credentials out of Git.
+
+| Variable | Value for the verified setup |
+|---|---|
+| `DOCKER_DB_NAME` | `rideshare_analytics_db` (required by the connection check) |
+| `DOCKER_DB_USER` | `rideshare_user` |
+| `DOCKER_DB_PASSWORD` | Choose a private database password |
+| `PGADMIN_EMAIL` | Your pgAdmin sign-in email |
+| `PGADMIN_PASSWORD` | Choose a separate pgAdmin password |
+
+Keep the existing `DB_*` entries for Windows. Compose supplies connection
+settings to the pipeline container through its environment.
+
+### Start and monitor the batch
+
+The [Dockerfile](Dockerfile) defaults to a syntax and execution-plan check.
+[compose.yaml](compose.yaml) overrides it with
+`python -m src.pipeline_runner --run`. This refreshes the local raw files.
+
+```powershell
+docker compose up --build -d
+```
+
+| Service | How to reach it | Expected state |
+|---|---|---|
+| `postgres` | Windows uses `127.0.0.1:5433`. Containers use `postgres:5432`. | Healthy |
+| `payments_api` | Containers use `http://payments_api:8000/payments` | Healthy |
+| `pgadmin` | [Open pgAdmin](http://localhost:5050) | Running |
+| `pipeline` | Read the batch logs below | Exited (0) after success |
+
+The pipeline waits for both PostgreSQL and the payments API to pass their
+health checks. Check the final summary and exit code after startup.
+
+```powershell
+docker compose logs -f pipeline
+docker compose ps -a
+```
+
+In pgAdmin, sign in with the pgAdmin credentials. Register a server with
+host `postgres`, port `5432`, maintenance database `rideshare_analytics_db`
+and the Docker database credentials. Expand **Schemas → warehouse → Tables**.
+
+### Verify the warehouse
+
+Open a SQL session from PowerShell.
+
+```powershell
+docker compose exec postgres psql -U rideshare_user -d rideshare_analytics_db
+```
+
+Run this query in psql or the pgAdmin Query Tool. Use `\q` to exit psql.
+
+```sql
+SELECT 'dim_customer' AS table_name, COUNT(*) AS rows_loaded FROM warehouse.dim_customer
+UNION ALL SELECT 'dim_date', COUNT(*) FROM warehouse.dim_date
+UNION ALL SELECT 'dim_driver', COUNT(*) FROM warehouse.dim_driver
+UNION ALL SELECT 'dim_payment_details', COUNT(*) FROM warehouse.dim_payment_details
+UNION ALL SELECT 'dim_ride_status', COUNT(*) FROM warehouse.dim_ride_status
+UNION ALL SELECT 'fact_payments', COUNT(*) FROM warehouse.fact_payments
+UNION ALL SELECT 'fact_rides', COUNT(*) FROM warehouse.fact_rides
+ORDER BY table_name;
+```
+
+The verified Docker run completed all **8 steps in 233.45 seconds** and passed
+**43 of 43 fact loading checks**. This measures the ETL runner only. Image
+downloads, build time and service startup are excluded.
+
+| Warehouse data | Rows |
+|---|---:|
+| Customers / drivers | 49,000 / 10,000 |
+| Dates / ride statuses / payment details | 1,096 / 2 / 8 |
+| Rides | 491,084 |
+| Payment attempts | 429,086 |
+| **Total across seven tables** | **980,276** |
+
+### Storage and recovery
+
+On first initialization of an empty PostgreSQL data directory, the image
+executes three read-only scripts in order from [sql/warehouse](sql/warehouse/):
+`00_create_schema.sql`, `01_create_dimensions.sql` and `02_create_facts.sql`.
+Apply later schema changes explicitly to an existing database.
+
+The pipeline reads `data/source/` through a read-only mount and writes to
+`data/raw/` and `logs/`. Named volumes preserve PostgreSQL data and pgAdmin
+settings. To repeat the persistence check, finish the batch and close active
+database sessions first. Recreate only PostgreSQL, reconnect and repeat the
+count query.
+
+```powershell
+docker compose up -d --force-recreate --no-deps --wait postgres
+docker compose ps -a
+```
+
+The verified recreation changed the PostgreSQL container ID. The pipeline
+stayed stopped, and the warehouse total and both fact counts were unchanged.
+
+To stop the project and retain the named volumes, run `docker compose down`.
+**Avoid `docker compose down -v` when retaining data.** It deletes the project’s
+named volumes. If startup fails, inspect the service logs before changing storage.
+
+```powershell
+docker compose logs --tail 60 postgres payments_api pipeline
+```
+
 ---
 
 ## Installation and Configuration
+
+These steps set up native Windows execution. Skip them if you are using Compose only.
 
 ### Prerequisites
 
@@ -1026,7 +1167,7 @@ python -m pip check
 Create a local environment file.
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 Configure the database connection.
@@ -1133,6 +1274,8 @@ True
 ---
 
 ## Running the Pipeline
+
+These commands use the local Python environment. For containers, follow the [Compose instructions](#docker-compose-quick-start).
 
 ### Check the execution plan
 
@@ -1493,6 +1636,8 @@ AND NOT EXISTS (
 
 ## Performance
 
+The [Docker batch](#verify-the-warehouse) populated a fresh warehouse. The Windows timings below measure a replay against existing data, so they cannot establish a Docker speedup.
+
 The following measurements were collected during a complete local
 pipeline replay against an existing warehouse.
 
@@ -1543,7 +1688,7 @@ and simulated API behavior.
 - Historical dimension changes are not retained.
 - Quarantined records are separated during transformation without
   dedicated persistent quarantine storage.
-- The local payment API and simulated source files require separate setup.
+- Both workflows require separately supplied source files. Compose starts the payment API automatically.
 - The date dimension has a configured calendar range.
 - Scheduling depends on the local Windows environment and user session.
 - Source-side deletions require a separate reconciliation strategy.
@@ -1557,8 +1702,6 @@ and simulated API behavior.
 | Slowly Changing Dimensions | Maintain historical dimension attributes |
 | Persistent quarantine storage | Support rejected record investigation and recovery |
 | Pipeline audit tables | Retain execution and reconciliation history |
-| Docker | Provide a reproducible runtime environment |
-| Docker Compose | Coordinate application and database services |
 | Workflow orchestration | Manage dependencies and retries centrally |
 | CI/CD | Automate testing and deployment |
 | Monitoring and alerting | Improve operational visibility |
@@ -1575,6 +1718,6 @@ These enhancements are planned separately from the verified implementation.
 Data Engineering Portfolio Project
 
 This project demonstrates the implementation of a complete local
-batch ETL workflow using Python, Pandas, PostgreSQL and SQL, with
+batch ETL workflow using Python, Pandas, PostgreSQL, SQL and Docker Compose, with
 an emphasis on data quality, repeatable loading, automation and
 verification.

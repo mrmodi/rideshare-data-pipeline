@@ -1,0 +1,108 @@
+services:
+  
+  # PostgreSQL 17 — primary data warehouse
+  postgres:
+    image: postgres:17
+    container_name: rideshare-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_DB: ${DOCKER_DB_NAME}
+      POSTGRES_USER: ${DOCKER_DB_USER}
+      POSTGRES_PASSWORD: ${DOCKER_DB_PASSWORD}
+    # Volumes — persist data and inject init scripts  
+    volumes:
+      - postgres_data:/var/lib/postgresql/data 
+      - ./sql/warehouse/00_create_schema.sql:/docker-entrypoint-initdb.d/00_create_schema.sql:ro
+      - ./sql/warehouse/01_create_dimensions.sql:/docker-entrypoint-initdb.d/01_create_dimensions.sql:ro
+      - ./sql/warehouse/02_create_facts.sql:/docker-entrypoint-initdb.d/02_create_facts.sql:ro
+    networks:
+      - rideshare_network
+    # Health check — verifies PostgreSQL is accepting connections  
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s       
+
+  # pgAdmin 4 — database administration GUI
+  pgadmin:
+    image: dpage/pgadmin4:9
+    container_name: rideshare-pgadmin
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5050:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin   
+    networks:
+      - rideshare_network
+    depends_on:
+      postgres:
+        condition: service_healthy    
+
+# Payment API — serves paginated payment data to the pipeline
+  payments_api:
+    image: python:3.10-slim
+    container_name: rideshare-payments-api
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "payments_api.py"]
+    networks:
+      - rideshare_network
+    environment:
+      PAYMENTS_API_HOST: "0.0.0.0"
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./data/source/payments_api.py:/app/payments_api.py:ro
+      - ./data/source/payments.json:/app/payments.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/payments?page=1&limit=1', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s      
+
+  # Pipeline — application image built from root Dockerfile 
+  pipeline:
+    build: .
+    container_name: rideshare-pipeline
+    restart: "no"
+    command: ["python", "-m", "src.pipeline_runner", "--run"]
+    networks:
+      - rideshare_network
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DOCKER_DB_NAME}
+      DB_USER: ${DOCKER_DB_USER}
+      DB_PASSWORD: ${DOCKER_DB_PASSWORD}
+      PAYMENTS_API_URL: http://payments_api:8000/payments
+    # Volumes — source read-only, raw and logs writable  
+    volumes:
+      - ./data/source:/app/data/source:ro
+      - ./data/raw:/app/data/raw:rw
+      - ./logs:/app/logs:rw     
+    depends_on:
+      postgres:
+        condition: service_healthy
+      payments_api:
+        condition: service_healthy   
+
+# Persistent storage
+volumes:
+  postgres_data:
+  pgadmin_data:
+
+# Shared bridge network for communication between services
+networks:
+  rideshare_network:
+    driver: bridge  
+      
+
+     
