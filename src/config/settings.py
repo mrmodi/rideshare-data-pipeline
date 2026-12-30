@@ -19,6 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 SOURCE_DATA_DIR = DATA_DIR / "source"
 RAW_DATA_DIR = DATA_DIR / "raw"
+PARQUET_DATA_DIR = DATA_DIR / "parquet"
 
 # Extracted raw dataset paths
 

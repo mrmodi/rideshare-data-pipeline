@@ -206,3 +206,8 @@ cython_debug/
 
 # Compressed datasets
 *.zip
+
+
+# Generated Parquet datasets
+/data/parquet/*
+!/data/parquet/.gitkeep
